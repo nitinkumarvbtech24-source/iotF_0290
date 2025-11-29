@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>IoT PN532 ESP32 Dashboard</title>
+<style>
+  body {
+    margin: 0;
+    font-family: Inter, system-ui;
+    background: #08121f;
+    color: #e4eef3;
+  }
+  .full-view {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 20px;
+  }
+  .hidden { display: none; }
+  .card {
+    background: #0b1625;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    max-width: 500px;
+    width: 90%;
+    margin-bottom: 20px;
+  }
+  input {
+    width: 100%;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.1);
+    background: transparent;
+    color: #e4eef3;
+    margin-top: 10px;
+  }
+  button {
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    background: #0ea5a4;
+    color: #fff;
+    font-size: 1rem;
+    margin-top: 10px;
+  }
+  button:hover { background: #10b9b9; }
+  .secondary {
+    background: transparent;
+    border: 1px solid #0ea5a4;
+    color: #0ea5a4;
+  }
+  .link {
+    cursor: pointer;
+    color: #0ea5a4;
+    text-decoration: underline;
+    background: none;
+    border: none;
+    padding: 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+  }
+  th, td {
+    border-bottom: 1px solid #233047;
+    padding: 8px;
+    text-align: left;
+  }
+  .top-bar {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 20px;
+  }
+  h1, h2 { margin-bottom: 1rem; }
+  .tabs { display: flex; margin-top: 10px; }
+  .tab {
+    padding: 10px 20px;
+    margin-right: 10px;
+    background: #0e1a2b;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .tab.active { background: #0ea5a4; color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- ================== USER VIEW ================== -->
+<div id="userView" class="full-view">
+  <div class="top-bar">
+    <div>
+      <button onclick="openManagerPortal()">Manager Portal</button>
+      <button onclick="setBlynkToken()" style="margin-left:10px;background:#ff9800;">Set Blynk Token</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h1>🔷 Please Scan Your Card</h1>
+    <p id="blynkStatus" style="color:#0ea5a4;font-weight:bold;margin-bottom:10px;">Connecting to Blynk...</p>
+    <p id="scanStatus">Waiting for card...</p>
+    <button class="secondary" id="newUserBtn">New User? Register Here</button>
+  </div>
+
+  
+  <!-- Bill Dispensing Panel -->
+  <div class="card" id="dispenseCard" style="margin-top:16px; display:none;">
+    <h2>🧾 Your Bill</h2>
+    <p id="dispenseInfo">Scan your card to fetch bill.</p>
+    <pre id="dispenseBillPreview" style="white-space:normal" style="white-space:pre-wrap; font-size:13px; background:#050c18; padding:10px; border-radius:8px; max-height:220px; overflow:auto;"></pre>
+    <button id="dispensePrintBtn" style="margin-top:10px;">Print Bill</button>
+  </div>
+
+<!-- User Registration Modal -->
+  <div id="userRegModal" class="hidden">
+    <div class="card">
+      <h2>User Registration</h2>
+      <input id="regPhone" placeholder="Enter Phone Number" type="tel" />
+      <button id="sendOtpBtn">Send OTP (popup)</button>
+      <input id="otpInput" placeholder="Enter OTP" />
+      <button id="verifyOtpBtn">Verify OTP</button>
+      <div id="scanCardDiv" class="hidden">
+        <button id="scanNewCardBtn">Scan Your Card (simulate)</button>
+      </div>
+      <br>
+      <button class="secondary" id="closeReg">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================== MANAGER VIEW ================== -->
+<div id="managerView" class="full-view hidden">
+  <div class="top-bar">
+    <button onclick="backToUser()">⬅ Back</button>
+  </div>
+
+  <div id="loginCard" class="card">
+    <h2>Manager Login / Signup</h2>
+    <input id="mName" placeholder="Name (for signup)" />
+    <input id="mPhone" placeholder="Phone Number" />
+    <input id="mEmail" placeholder="Email" type="email" />
+    <input id="mPass" placeholder="Password" type="password" />
+    <input id="mConfirm" placeholder="Confirm Password" type="password" />
+    <button id="mLogin">Login / Signup</button>
+    <br>
+    <button class="link" id="forgotPass">Forgot Password?</button>
+  </div>
+
+  <div id="dashboard" class="hidden card">
+    <div class="tabs">
+      <div class="tab active" onclick="showTab('users')">Users List</div>
+      <div class="tab" onclick="showTab('addManager')">Add Manager</div>
+      <div class="tab" onclick="showTab('stats')">Stats</div>
+    </div>
+
+    <!-- Users List -->
+    <div id="tabUsers">
+      <input id="filterInput" placeholder="Search by phone or UID" />
+      <button id="exportCSV">Export CSV</button>
+      <table>
+        <thead><tr><th>#</th><th>Phone</th><th>UID</th><th>Actions</th></tr></thead>
+        <tbody id="userTable"></tbody>
+      </table>
+    </div>
+
+    <!-- Add Manager -->
+    <div id="tabAddManager" class="hidden">
+      <h3>Add New Manager</h3>
+      <input id="newMgrName" placeholder="Name"/>
+      <input id="newMgrPhone" placeholder="Phone"/>
+      <input id="newMgrEmail" placeholder="Email"/>
+      <input id="newMgrPass" placeholder="Password" type="password"/>
+      <button id="addMgrBtn">Add Manager</button>
+    </div>
+
+    <!-- Stats -->
+    <div id="tabStats" class="hidden">
+      <h3>Statistics</h3>
+      <p id="totalUsers">Total Users: 0</p>
+      <p id="recentUser">Most Recent Registration: -</p>
+    </div>
+
+    <button id="logoutManager" class="secondary">Logout</button>
+  </div>
+</div>
+
+<script>
+let lastUID = null;
+function resetDispenseCard(){
+  const card=document.getElementById('dispenseCard');
+  const info=document.getElementById('dispenseInfo');
+  const prev=document.getElementById('dispenseBillPreview');
+  const btn=document.getElementById('dispensePrintBtn');
+  if(card) card.style.display='none';
+  if(info) info.innerText='Scan your card to fetch bill.';
+  if(prev) prev.innerHTML='';
+  if(btn) btn.onclick=()=>{};
+}
+
+// ======= CONSTANTS =======
+const USERS_KEY='iot_users_v2';
+const MGR_KEY='iot_mgr_v2';
+const BLYNK_KEY='blynk_token_v2';
+const VIRTUAL_PIN='v1'; 
+const FLAG_PIN='v2';
+const BLYNK_HOST="https://fra1.blynk.cloud";
+
+// ======= STORAGE =======
+function load(key){try{return JSON.parse(localStorage.getItem(key)||'[]')}catch{return[]}}
+function save(key,val){localStorage.setItem(key,JSON.stringify(val))}
+
+
+
+// ======= TTB BILL LOOKUP (shared with hotel manager/customer portals) =======
+
+
+function getAllHotelTtbBillsForPhone(phone){
+  phone = (phone||'').toString();
+  const results = [];
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const key = localStorage.key(i);
+      if(!key) continue;
+
+      // Accept multiple possible TTB keys to be safe
+      const looksLikeTtb =
+        key.startsWith('hm_') && key.indexOf('ttbBills') !== -1 ||
+        key === 'ttbBillsTable_v1' ||
+        key === 'ttbBills';
+
+      if(!looksLikeTtb) continue;
+
+      try{
+        const arr = JSON.parse(localStorage.getItem(key) || '[]');
+        if(!Array.isArray(arr)) continue;
+        arr.forEach(b=>{
+          const p =
+            (b.customerPhone!=null ? b.customerPhone :
+            (b.phone!=null ? b.phone :
+            (b.mobile!=null ? b.mobile :
+            (b.contactNumber!=null ? b.contactNumber : ''))));
+          if(p && p.toString() === phone){
+            results.push(b);
+          }
+        });
+      }catch(e){
+        console.error('Failed to parse TTB bills from', key, e);
+      }
+    }
+  }catch(e){
+    console.error('Error scanning localStorage for TTB bills', e);
+  }
+  console.log('TTB lookup for phone', phone, 'found', results.length, 'bill(s).');
+  return results;
+}
+function formatFullBillHTML(bill){
+  if(!bill) return "<div>No bill found.</div>";
+  const hotelName = bill.hotelId || "HOTEL";
+  const billId = bill.id || bill.orderId || "";
+  const dt = new Date(bill.timestamp || bill.date || Date.now()).toLocaleString();
+  const token = bill.token || bill.tokenNumber || "";
+  const customer = bill.customerName || bill.customer || "N/A";
+  const service = bill.serviceType || "Dine-in";
+  const subtotal  = Number(bill.subtotal || bill.total || 0);
+  const taxRate   = Number(bill.tax || 0);
+  const taxAmt    = Number(bill.taxAmount || 0);
+  const serviceCh = Number(bill.serviceCharges || 0);
+  const total     = Number(bill.total || bill.amount || 0);
+
+  let html = "<div style='font-family:monospace; font-size:14px;'>";
+  html += "<div style='text-align:center; font-weight:bold; font-size:16px; margin-bottom:8px;'>" + hotelName + "</div>";
+  html += "<div><b>Bill ID:</b> " + billId + "</div>";
+  html += "<div><b>Date:</b> " + dt + "</div>";
+  html += "<div><b>Token:</b> #" + token + "</div>";
+  html += "<div><b>Customer:</b> " + customer + "</div>";
+  html += "<hr style='border:none; border-top:1px dashed #999; margin:8px 0;'>";
+
+  html += "<table style='width:100%; border-collapse:collapse;'>";
+  html += "<tr><th style='text-align:left;'>Item</th><th style='text-align:right;'>Price</th></tr>";
+  (bill.items || []).forEach(it=>{
+    const nm = it.name || it.itemName || "";
+    const qty = it.qty || it.quantity || 1;
+    const price = Number(it.price || 0);
+    const line = price;
+    html += "<tr><td>"+nm+(qty>1?(" x"+qty):"")+"</td><td style='text-align:right;'>₹"+line.toFixed(2)+"</td></tr>";
+  });
+  html += "</table>";
+  html += "<hr style='border:none; border-top:1px dashed #999; margin:8px 0;'>";
+
+  html += "<div style='text-align:right;'>";
+  html += "Service Type: "+service+"<br>";
+  html += "Subtotal: ₹"+subtotal.toFixed(2)+"<br>";
+  html += "Tax @ "+taxRate.toFixed(2)+"%: ₹"+taxAmt.toFixed(2)+"<br>";
+  html += "Service Charges: ₹"+serviceCh.toFixed(2)+"<br>";
+  html += "<b>Total: ₹"+total.toFixed(2)+"</b>";
+  html += "</div><hr style='border:none; border-top:1px dashed #999; margin:8px 0;'>";
+  html += "<div style='text-align:center;'>Thank you! Visit again!</div></div>";
+  return html;
+}
+
+function showDispenseBillForPhone(phone){
+  const dispenseCard = document.getElementById('dispenseCard');
+  const infoEl = document.getElementById('dispenseInfo');
+  const previewEl = document.getElementById('dispenseBillPreview');
+  const printBtn = document.getElementById('dispensePrintBtn');
+  if(!dispenseCard) return;
+
+  const bills = getAllHotelTtbBillsForPhone(phone);
+  if(!bills.length){
+    dispenseCard.style.display='block';
+    infoEl.innerText='No bill found for this number.';
+    previewEl.innerHTML='<div>No bill found.</div>';
+    printBtn.onclick=()=>{};
+    return;
+  }
+
+  const bill = bills[bills.length-1];
+  dispenseCard.style.display='block';
+  infoEl.innerText='Latest TTB bill found. You can print it.';
+  previewEl.innerHTML = formatFullBillHTML(bill);
+
+  printBtn.onclick = ()=>{
+    const w = window.open('', '_blank');
+    w.document.write('<html><body>'+formatFullBillHTML(bill)+'</body></html>');
+    w.document.close();
+    w.print();
+  };
+}
+// ======= END TTB LOOKUP =======
+// ======= BLYNK TOKEN =======
+let blynkToken = localStorage.getItem(BLYNK_KEY);
+function setBlynkToken(){
+    const token = prompt("Enter your Blynk Auth Token:", blynkToken||"");
+    if(token){
+        blynkToken = token.trim();
+        localStorage.setItem(BLYNK_KEY, token);
+        alert("✅ Blynk token saved!");
+    }
+}
+window.addEventListener('load', () => { if(!blynkToken){ setBlynkToken(); } });
+
+// ===== USER VIEW =====
+const newUserBtn=document.getElementById('newUserBtn');
+const userRegModal=document.getElementById('userRegModal');
+newUserBtn.onclick=()=>userRegModal.classList.remove('hidden');
+document.getElementById('closeReg').onclick=()=>userRegModal.classList.add('hidden');
+
+let otpCache={};
+document.getElementById('sendOtpBtn').onclick=()=>{
+  const phone=document.getElementById('regPhone').value.trim();
+  if(!phone){alert('Enter phone number');return;}
+  const otp=Math.floor(100000+Math.random()*900000);
+  otpCache[phone]=otp;
+  alert('Simulated OTP: '+otp);
+};
+
+document.getElementById('verifyOtpBtn').onclick=()=>{
+  const phone=document.getElementById('regPhone').value.trim();
+  const entered=document.getElementById('otpInput').value.trim();
+  if(entered!=otpCache[phone]){alert('❌ Wrong OTP');return;}
+  alert('✅ OTP Verified. Now scan your card.');
+  document.getElementById('scanCardDiv').classList.remove('hidden');
+};
+
+document.getElementById('scanNewCardBtn').onclick=()=>{
+  const phone=document.getElementById('regPhone').value.trim();
+  const uid=prompt('Enter simulated UID:');
+  if(!uid)return;
+  const users=load(USERS_KEY);
+  users.push({phone,uid,created:new Date().toISOString()});
+  save(USERS_KEY,users);
+
+  // SET REGISTERED FLAG TO ESP32
+  fetch(`${BLYNK_HOST}/external/api/update?token=${blynkToken}&${FLAG_PIN}=1`);
+
+  alert('✅ Registration complete!');
+  userRegModal.classList.add('hidden');
+};
+
+// ======= REALTIME SCAN =======
+setInterval(async ()=>{
+  if(!blynkToken) return;
+
+  try{
+    const res = await fetch(`${BLYNK_HOST}/external/api/get?token=${blynkToken}&${VIRTUAL_PIN}`);
+    const text = (await res.text()).trim();
+    const uid = (text === "null" || text === "") ? null : text;
+
+    if(!uid){
+      blynkStatus.innerText="Connected to Blynk Cloud ✅ (No UID)";
+      scanStatus.innerText='Waiting for card...';
+      resetDispenseCard();
+      lastUID=null;
+      return;
+    }
+
+    blynkStatus.innerText="Connected to Blynk Cloud ✅";
+
+    const users=load(USERS_KEY);
+    const user=users.find(u=>u.uid===uid);
+
+    if(user){
+      if(lastUID !== uid){
+         resetDispenseCard();
+         lastUID = uid;
+      }
+      scanStatus.innerText=`User Detected: ${user.phone} (${uid})`;
+
+      // Also look up any TTB bill for this phone and show it
+      try { showDispenseBillForPhone(user.phone); } catch(e) { console.error(e); }
+
+      // ⭐ SEND FLAG = 1
+      fetch(`${BLYNK_HOST}/external/api/update?token=${blynkToken}&${FLAG_PIN}=1`);
+
+    } else {
+      scanStatus.innerHTML=`<span style="color:#ff5252;">Unknown UID: ${uid}</span>
+        <br><button onclick="openRegWithUID('${uid}')">Register Now</button>`;
+
+      // ❗ SEND FLAG = 0
+      fetch(`${BLYNK_HOST}/external/api/update?token=${blynkToken}&${FLAG_PIN}=0`);
+    }
+
+  }catch(err){
+    blynkStatus.innerText="Error connecting to Blynk ❌";
+    scanStatus.innerText='Waiting for card...';
+  }
+},3000);
+
+// Register with scanned UID
+function openRegWithUID(uid){
+  userRegModal.classList.remove('hidden');
+  document.getElementById('scanCardDiv').classList.remove('hidden');
+  document.getElementById('scanNewCardBtn').onclick = () => {
+    const phone=document.getElementById('regPhone').value.trim();
+    if(!phone){alert('Enter phone number');return;}
+
+    const users=load(USERS_KEY);
+    users.push({phone,uid,created:new Date().toISOString()});
+    save(USERS_KEY,users);
+
+    // REGISTERED → FLAG = 1
+    fetch(`${BLYNK_HOST}/external/api/update?token=${blynkToken}&${FLAG_PIN}=1`);
+
+    alert('✅ Registration complete!');
+    userRegModal.classList.add('hidden');
+  };
+}
+
+// ===== MANAGER VIEW =====
+function openManagerPortal(){
+  document.getElementById('userView').classList.add('hidden');
+  document.getElementById('managerView').classList.remove('hidden');
+}
+function backToUser(){
+  document.getElementById('managerView').classList.add('hidden');
+  document.getElementById('userView').classList.remove('hidden');
+}
+
+function showTab(tab){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('#dashboard > div[id^="tab"]').forEach(d=>d.classList.add('hidden'));
+  document.querySelector(`.tab[onclick="showTab('${tab}')"]`).classList.add('active');
+  document.getElementById('tab'+tab.charAt(0).toUpperCase()+tab.slice(1)).classList.remove('hidden');
+}
+
+document.getElementById('mLogin').onclick=()=>{
+  const name=document.getElementById('mName').value.trim();
+  const phone=document.getElementById('mPhone').value.trim();
+  const email=document.getElementById('mEmail').value.trim();
+  const pass=document.getElementById('mPass').value.trim();
+  const confirm=document.getElementById('mConfirm').value.trim();
+
+  if(!phone||!pass){alert('Enter phone and password');return;}
+
+  let mgrs=load(MGR_KEY);
+  let mgr=mgrs.find(m=>m.phone===phone||m.email===email);
+
+  if(!mgr){
+    if(pass!==confirm){alert('Passwords do not match');return;}
+    mgr={name,phone,email,password:pass};
+    mgrs.push(mgr);save(MGR_KEY,mgrs);
+    alert('✅ Manager registered.');
+  } else {
+    if(mgr.password!==pass){alert('❌ Wrong password');return;}
+  }
+
+  document.getElementById('loginCard').classList.add('hidden');
+  document.getElementById('dashboard').classList.remove('hidden');
+  renderTable();
+  updateStats();
+};
+
+document.getElementById('forgotPass').onclick=()=>{
+  const phone=prompt('Enter your registered phone number:');
+  if(!phone) return;
+  const mgrs=load(MGR_KEY);
+  const mgr=mgrs.find(m=>m.phone===phone);
+  if(!mgr){alert('No manager found'); return;}
+  const newPass=prompt('Enter new password:');
+  if(!newPass) return;
+  mgr.password=newPass;
+  save(MGR_KEY,mgrs);
+  alert('Password updated successfully!');
+};
+
+document.getElementById('addMgrBtn').onclick=()=>{
+  const name=document.getElementById('newMgrName').value.trim();
+  const phone=document.getElementById('newMgrPhone').value.trim();
+  const email=document.getElementById('newMgrEmail').value.trim();
+  const pass=document.getElementById('newMgrPass').value.trim();
+  if(!name||!phone||!pass){alert('Fill all fields'); return;}
+  let mgrs=load(MGR_KEY);
+  if(mgrs.find(m=>m.phone===phone||m.email===email)){alert('Manager already exists');return;}
+  mgrs.push({name,phone,email,password:pass});
+  save(MGR_KEY,mgrs);
+  alert('✅ Manager added!');
+};
+
+document.getElementById('logoutManager').onclick=()=>{
+  document.getElementById('dashboard').classList.add('hidden');
+  document.getElementById('loginCard').classList.remove('hidden');
+};
+
+// USERS TABLE
+function renderTable(){
+  const users=load(USERS_KEY);
+  const tbody=document.getElementById('userTable');
+  tbody.innerHTML='';
+  users.forEach((u,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${i+1}</td><td>${u.phone}</td><td>${u.uid}</td>
+      <td>
+        <button onclick="editUser(${i})">Edit</button>
+        <button onclick="delUser(${i})">Delete</button>
+      </td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+window.editUser=(i)=>{
+  const users=load(USERS_KEY);
+  const uid=prompt('Enter new UID',users[i].uid);
+  if(uid){users[i].uid=uid;save(USERS_KEY,users);renderTable(); updateStats();}
+}
+
+window.delUser=(i)=>{
+  if(!confirm('Delete user?'))return;
+  const users=load(USERS_KEY);
+  users.splice(i,1);save(USERS_KEY,users);renderTable(); updateStats();
+}
+
+document.getElementById('exportCSV').onclick=()=>{
+  const users=load(USERS_KEY);
+  const header=['Phone','UID','Created'];
+  const rows=users.map(u=>`${u.phone},${u.uid},${u.created}`);
+  const csv=header.join(',')+'\n'+rows.join('\n');
+  const blob=new Blob([csv],{type:'text/csv'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='users.csv'; a.click();
+};
+
+function updateStats(){
+  const users=load(USERS_KEY);
+  document.getElementById('totalUsers').innerText=`Total Users: ${users.length}`;
+  document.getElementById('recentUser').innerText=
+    users.length>0 ? `Most Recent Registration: ${users[users.length-1].phone}` : `Most Recent Registration: -`;
+}
+</script>
+</body>
+</html>
